@@ -1,0 +1,3409 @@
+openapi: 3.1.0
+info:
+  title: Haddad Studio Invoicing & Payment Follow-up API
+  version: 1.1.0
+  description: 'API contract based on approved Round 02 requirements and approved PostgreSQL ERD Revision 01. V1
+    Must functionality is the first-release scope; V1.1 Should functionality is documented as deferred.
+
+
+    HTTP error conventions: 400 is used when the request cannot be parsed or a path/query parameter has invalid
+    syntax or encoding (for example malformed JSON or malformed UUID). 422 is used when the request is syntactically
+    valid but its fields fail schema or business validation (for example an invalid email value, non-positive quantity,
+    or overpayment). 409 is used for a conflict with the current persisted state (for example an already-issued
+    invoice, an open pause already exists, or a payment has already been reversed). Protected routes return 401
+    when the owner session is absent or invalid. There is no 403 response in this single-owner API because there
+    are no roles or resource-level permission tiers.'
+servers:
+- url: /api/v1
+  description: API base path; use the application host for the selected environment.
+tags:
+- name: Authentication
+  description: Single owner login, session, and password reset (V1).
+- name: Studio Settings
+  description: Studio profile, payment instructions, logo, and outgoing email identity (V1).
+- name: Clients
+  description: Client records, archiving, and client invoice list (V1).
+- name: Invoices
+  description: Draft creation, editing, issuing, voiding, PDF access, and delivery (V1).
+- name: Invoice Lines
+  description: Draft invoice line-item management (V1).
+- name: Payments
+  description: Payment recording and full payment reversals (V1).
+- name: Reminders
+  description: Automated reminder schedule and delivery records (V1).
+- name: Operational Alerts
+  description: Owner-facing failed email and scheduled-job alerts (V1).
+- name: V1.1 - Dashboard
+  description: Deferred financial dashboard endpoints.
+- name: V1.1 - Invoice History
+  description: Deferred full invoice event-history screen/API.
+- name: V1.1 - Reminder Controls
+  description: Deferred client pause controls and editable reminder templates.
+- name: V1.1 - Retainers
+  description: Deferred monthly retainer setup, pause/resume, and billing.
+paths:
+  /auth/login:
+    post:
+      operationId: loginOwner
+      summary: Sign in owner
+      tags:
+      - Authentication
+      description: Invalid credentials return a generic 401 response that does not disclose whether the email exists.
+        On success, Set-Cookie sets haddad_session. Apply rate limits by source IP and normalized email; return
+        429 with Retry-After when the limit is exceeded.
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated; sets the HttpOnly session cookie.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AuthSession'
+          headers:
+            Set-Cookie:
+              description: HttpOnly; Secure; SameSite=Lax session cookie; inactivity expiry is 30 minutes.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      security: []
+  /auth/logout:
+    post:
+      operationId: logoutOwner
+      summary: Sign out owner
+      tags:
+      - Authentication
+      security:
+      - ownerSession: []
+      responses:
+        '204':
+          description: Session revoked and cookie cleared.
+          headers:
+            Set-Cookie:
+              description: Clears the haddad_session cookie.
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/me:
+    get:
+      operationId: getCurrentOwner
+      summary: Get current owner
+      tags:
+      - Authentication
+      security:
+      - ownerSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Owner'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/password-reset-requests:
+    post:
+      operationId: requestPasswordReset
+      summary: Request password-reset email
+      tags:
+      - Authentication
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '202':
+          description: Accepted. The same generic response is returned for known and unknown email addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - message
+                properties:
+                  message:
+                    type: string
+                    const: If the account exists, password-reset instructions will be sent.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      security: []
+      description: Always return the same 202 response and generic message, whether or not the submitted email belongs
+        to the owner. Do not return 404 and do not reveal account existence through response content. If the owner
+        account exists, send a single-use reset link that expires after 30 minutes. Apply rate limits by source
+        IP and a global owner-reset bucket, not by an account-existence-dependent response; return 429 with Retry-After
+        when limited. The 202 response body is identical for known and unknown email addresses; only source-IP/global
+        throttling can produce 429.
+  /auth/password-reset:
+    post:
+      operationId: completePasswordReset
+      summary: Complete password reset
+      tags:
+      - Authentication
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetComplete'
+      responses:
+        '204':
+          description: Password changed; reset token marked used and existing sessions revoked.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      security: []
+      description: The reset token is single-use and expires 30 minutes after issue. Invalid, expired, and already-used
+        tokens return a generic validation response without disclosing account information. Apply rate limits by
+        source IP and reset-token identifier; return 429 with Retry-After when the limit is exceeded.
+  /settings/studio:
+    get:
+      operationId: getStudioSettings
+      summary: Get studio settings
+      tags:
+      - Studio Settings
+      security:
+      - ownerSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StudioSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    patch:
+      operationId: updateStudioSettings
+      summary: Update studio settings
+      tags:
+      - Studio Settings
+      security:
+      - ownerSession: []
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudioSettingsUpdate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StudioSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /settings/studio/logo:
+    put:
+      operationId: uploadStudioLogo
+      summary: Upload or replace studio logo
+      tags:
+      - Studio Settings
+      security:
+      - ownerSession: []
+      requestBody:
+        required: true
+        description: PNG or JPG file, maximum 2 MB.
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LogoUpload'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StudioSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /clients:
+    get:
+      operationId: listClients
+      summary: List clients
+      tags:
+      - Clients
+      security:
+      - ownerSession: []
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number.
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Page size (maximum 100).
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - name: search
+        in: query
+        required: false
+        description: Search contact name, company, or email.
+        schema:
+          type: string
+      - name: includeArchived
+        in: query
+        required: false
+        description: Include archived clients. Defaults to false.
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Client'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      operationId: createClient
+      summary: Create client
+      tags:
+      - Clients
+      security:
+      - ownerSession: []
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientCreate'
+      responses:
+        '201':
+          description: Client created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /clients/{clientId}:
+    get:
+      operationId: getClient
+      summary: Get client
+      tags:
+      - Clients
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    patch:
+      operationId: updateClient
+      summary: Update client
+      tags:
+      - Clients
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/ClientId'
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientUpdate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /clients/{clientId}/archive:
+    post:
+      operationId: archiveClient
+      summary: Archive client
+      tags:
+      - Clients
+      description: Archiving hides the client from active lists but retains invoices and payment history. Clients
+        with financial history are not hard-deleted.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /clients/{clientId}/invoices:
+    get:
+      operationId: listClientInvoices
+      summary: List invoices and balance for client
+      tags:
+      - Clients
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/ClientId'
+      - name: page
+        in: query
+        required: false
+        description: Page number.
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Page size.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      responses:
+        '200':
+          description: Client invoices and calculated unpaid balance.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - pagination
+                - totalUnpaidBalance
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Invoice'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+                  totalUnpaidBalance:
+                    $ref: '#/components/schemas/Money'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices:
+    get:
+      operationId: listInvoices
+      summary: List invoices
+      tags:
+      - Invoices
+      security:
+      - ownerSession: []
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number.
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Page size (maximum 100).
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - name: clientId
+        in: query
+        required: false
+        description: Filter by client.
+        schema:
+          type: string
+          format: uuid
+      - name: lifecycle
+        in: query
+        required: false
+        description: Filter stored lifecycle.
+        schema:
+          type: string
+          enum:
+          - draft
+          - sent
+          - void
+      - name: paymentState
+        in: query
+        required: false
+        description: Filter calculated payment state.
+        schema:
+          type: string
+          enum:
+          - unpaid
+          - partially_paid
+          - paid
+      - name: overdue
+        in: query
+        required: false
+        description: Filter calculated overdue flag.
+        schema:
+          type: boolean
+      - name: fromIssueDate
+        in: query
+        required: false
+        description: Inclusive issue-date lower bound.
+        schema:
+          type: string
+          format: date
+      - name: toIssueDate
+        in: query
+        required: false
+        description: Inclusive issue-date upper bound.
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Invoice'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      operationId: createInvoiceDraft
+      summary: Create invoice draft
+      tags:
+      - Invoices
+      description: The API calculates line totals, subtotal, VAT, and total using the approved half-up rounding
+        sequence. Currency is USD only. Creating an invoice for an archived client is rejected with 409 (`CLIENT_ARCHIVED`);
+        a client must be active when a new invoice draft is created.
+      security:
+      - ownerSession: []
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceCreate'
+      responses:
+        '201':
+          description: Draft created. Invoice number is null until first send.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}:
+    get:
+      operationId: getInvoice
+      summary: Get invoice
+      tags:
+      - Invoices
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    patch:
+      operationId: updateInvoiceDraft
+      summary: Update invoice draft
+      tags:
+      - Invoices
+      description: Only draft invoices may be updated. Sent and void invoices return 409. Line items are managed
+        through the invoice line-item endpoints.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceUpdate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/send:
+    post:
+      operationId: sendInvoice
+      summary: Issue invoice and send initial email
+      tags:
+      - Invoices
+      description: 'The issue operation must run as one database transaction: lock the invoice row (SELECT ... FOR
+        UPDATE), verify lifecycle = draft and invoice_number IS NULL, validate the invoice, allocate the annual
+        number using the atomic counter UPSERT ... RETURNING, and assign the number with a conditional update that
+        still requires lifecycle = draft. Create the immutable snapshot and persist the issued invoice/PDF metadata
+        in the same transaction. Commit before contacting the external email provider. A concurrent or repeated
+        Send request waits for the row lock and then returns 409 if the invoice is no longer draft; it must not
+        allocate another number or send another initial email. Use /resend for a separate intentional delivery attempt.
+        If email is rejected after the issue transaction commits, the invoice remains sent, the failed attempt is
+        recorded, and the owner can resend the same stored PDF. This is the proposed resolution of the failed-initial-send
+        review point. Use conflict code `INVOICE_ALREADY_ISSUED` when lifecycle is no longer draft.'
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/InvoiceSendResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/resend:
+    post:
+      operationId: resendInvoice
+      summary: Resend stored invoice PDF
+      tags:
+      - Invoices
+      description: Only sent invoices can be resent. Defaults to the original recipient; optional recipientEmail
+        allows a different address. The immutable stored PDF is reused; invoice details and original snapshot are
+        not changed.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: false
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResendInvoiceRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/EmailAttempt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/void:
+    post:
+      operationId: voidInvoice
+      summary: Void sent invoice
+      tags:
+      - Invoices
+      description: Void in one database transaction. Lock the invoice row FOR UPDATE, verify lifecycle = sent, then
+        re-check that every payment has a corresponding reversal while holding the lock. Payment recording and reversal
+        must acquire this same invoice row lock. If payment recording wins first, void sees the unreversed payment
+        and returns 409. If void wins first, a later payment request sees lifecycle = void and is rejected. Only
+        after the check succeeds may lifecycle be changed to void. Invoice number, PDF, and audit history are retained.
+        Use conflict code `INVOICE_HAS_UNREVERSED_PAYMENTS` when any payment is not yet reversed.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: false
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoidInvoiceRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/pdf-access-link:
+    post:
+      operationId: createInvoicePdfAccessLink
+      summary: Create short-lived PDF access link
+      tags:
+      - Invoices
+      description: Requires the owner session to create the link. Returns a bearer URL that can open the private,
+        stored PDF without an owner session. The access token expires after 10 minutes and may be redeemed exactly
+        once. Store only a hash of the token; redemption must be atomic so concurrent requests cannot both download
+        the PDF. The token is a short-lived, single-use credential, not an additional session check.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PdfAccessLink'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/pdf:
+    get:
+      operationId: downloadInvoicePdf
+      summary: Download stored invoice PDF
+      tags:
+      - Invoices
+      description: Public-to-the-session but protected by the single-use PDF access token issued by POST /invoices/{invoiceId}/pdf-access-link.
+        No owner session is required for this GET operation. The token is valid for 10 minutes and one successful
+        redemption. Invalid tokens return 401; expired or already-redeemed tokens return 410. The PDF is the exact
+        stored file and is never regenerated. Do not cache the response or log the token. The invoiceId in the path
+        must match the invoice bound to the token; a mismatch returns 404.
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      - name: accessToken
+        in: query
+        required: true
+        description: Single-use bearer token from the PDF access URL. Expires after 10 minutes.
+        schema:
+          type: string
+          minLength: 32
+          maxLength: 512
+      responses:
+        '200':
+          description: Byte-identical stored invoice PDF.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+          headers:
+            Cache-Control:
+              description: Must be no-store.
+              schema:
+                type: string
+                const: no-store
+            Referrer-Policy:
+              description: Must be no-referrer.
+              schema:
+                type: string
+                const: no-referrer
+            Content-Disposition:
+              description: Attachment filename for the issued invoice PDF.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/line-items:
+    post:
+      operationId: addInvoiceLineItem
+      summary: Add line item to draft invoice
+      tags:
+      - Invoice Lines
+      description: Line items can only be changed while the parent invoice lifecycle is draft.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceLineItemInput'
+      responses:
+        '201':
+          description: Line item added.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/InvoiceLineItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/line-items/{lineItemId}:
+    patch:
+      operationId: updateInvoiceLineItem
+      summary: Update draft invoice line item
+      tags:
+      - Invoice Lines
+      description: The parent invoice must be draft. The API recalculates invoice amounts after the change.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/LineItemId'
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceLineItemPatch'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/InvoiceLineItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      operationId: deleteInvoiceLineItem
+      summary: Delete draft invoice line item
+      tags:
+      - Invoice Lines
+      description: The parent invoice must be draft. Deleting the last remaining line item is rejected; an invoice
+        must have at least one line item.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/LineItemId'
+      responses:
+        '204':
+          description: Successful response
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/payments:
+    get:
+      operationId: listInvoicePayments
+      summary: List payments for invoice
+      tags:
+      - Payments
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Payment ledger entries, including reversal state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - invoiceBalance
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payment'
+                  invoiceBalance:
+                    type: object
+                    required:
+                    - total
+                    - netPaid
+                    - remainingBalance
+                    - paymentState
+                    properties:
+                      total:
+                        $ref: '#/components/schemas/Money'
+                      netPaid:
+                        $ref: '#/components/schemas/Money'
+                      remainingBalance:
+                        $ref: '#/components/schemas/Money'
+                      paymentState:
+                        type: string
+                        enum:
+                        - unpaid
+                        - partially_paid
+                        - paid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      operationId: recordInvoicePayment
+      summary: Record payment against invoice
+      tags:
+      - Payments
+      description: 'The service must execute the approved transaction: lock the invoice row FOR UPDATE, verify lifecycle
+        = sent, calculate unreversed payments, reject an amount above remaining balance, then insert. Reversal uses
+        the same invoice lock so balance calculations are serialized. Payment amount must be positive and currency
+        is USD.'
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentCreate'
+      responses:
+        '201':
+          description: Payment recorded; returns updated payment state in the separate invoice resource.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /payments/{paymentId}/reverse:
+    post:
+      operationId: reversePayment
+      summary: Reverse full recorded payment
+      tags:
+      - Payments
+      description: Creates one additive full-payment reversal. The original payment is not edited or deleted. The
+        transaction locks the same invoice row used by payment recording; a payment can be reversed only once.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      requestBody:
+        required: false
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentReverseRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PaymentReverseResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/reminders:
+    get:
+      operationId: listInvoiceReminders
+      summary: List scheduled reminder stages
+      tags:
+      - Reminders
+      description: 'V1 uses four fixed default templates. Stages are scheduled at 09:00 Asia/Beirut: 3 days before
+        due date, due date, 7 days late, 14 days late. Passed stages are skipped; paid or void invoices have no
+        future reminders.'
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Reminder schedule and statuses for the invoice.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReminderDelivery'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/email-attempts:
+    get:
+      operationId: listInvoiceEmailAttempts
+      summary: List invoice email attempts
+      tags:
+      - Invoices
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Initial send, resend, and reminder email attempts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EmailAttempt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /operational-alerts:
+    get:
+      operationId: listOperationalAlerts
+      summary: List operational alerts
+      tags:
+      - Operational Alerts
+      description: 'V1 operational panel: show failed invoice/reminder email attempts and failed scheduled runs
+        within five minutes.'
+      security:
+      - ownerSession: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        description: Filter alert state.
+        schema:
+          type: string
+          enum:
+          - open
+          - dismissed
+          - resolved
+          default: open
+      - name: page
+        in: query
+        required: false
+        description: Page number.
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Page size.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OperationalAlert'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /operational-alerts/{alertId}:
+    get:
+      operationId: getOperationalAlert
+      summary: Get operational alert
+      tags:
+      - Operational Alerts
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/AlertId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/OperationalAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /operational-alerts/{alertId}/dismiss:
+    post:
+      operationId: dismissOperationalAlert
+      summary: Dismiss operational alert
+      tags:
+      - Operational Alerts
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/AlertId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/OperationalAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /dashboard/summary:
+    get:
+      operationId: getDashboardSummary
+      summary: Get financial dashboard summary
+      tags:
+      - V1.1 - Dashboard
+      description: 'V1.1 endpoint: outstanding, overdue, and amount collected in the current Beirut calendar month
+        (by payment date).'
+      security:
+      - ownerSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DashboardSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /dashboard/overdue-invoices:
+    get:
+      operationId: getOverdueInvoices
+      summary: List overdue invoices
+      tags:
+      - V1.1 - Dashboard
+      description: V1.1 endpoint. Sort by days overdue, descending.
+      security:
+      - ownerSession: []
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number.
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Page size.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Invoice'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /dashboard/upcoming-retainers:
+    get:
+      operationId: getUpcomingRetainers
+      summary: List retainers scheduled in next seven days
+      tags:
+      - V1.1 - Dashboard
+      description: V1.1 endpoint.
+      security:
+      - ownerSession: []
+      responses:
+        '200':
+          description: Retainer billing events scheduled in the next seven days.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UpcomingRetainer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /invoices/{invoiceId}/events:
+    get:
+      operationId: listInvoiceEvents
+      summary: List invoice event history
+      tags:
+      - V1.1 - Invoice History
+      description: V1.1 history screen/API. Events are persisted from V1 for retention and audit purposes.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Chronological invoice events. Event records are append-only and retained for ten years.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InvoiceEvent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /clients/{clientId}/reminder-settings:
+    get:
+      operationId: getClientReminderSettings
+      summary: Get client reminder settings
+      tags:
+      - V1.1 - Reminder Controls
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ReminderSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    patch:
+      operationId: updateClientReminderSettings
+      summary: Pause or resume client reminders
+      tags:
+      - V1.1 - Reminder Controls
+      description: When resumed, overdue/missed stages from the paused interval are not burst-sent.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/ClientId'
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReminderSettingsUpdate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ReminderSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /clients/{clientId}/reminder-pauses:
+    post:
+      operationId: openClientReminderPause
+      summary: Open client reminder pause period
+      tags:
+      - V1.1 - Reminder Controls
+      description: At most one open pause period per client. Duplicate open pause returns 409; PostgreSQL partial
+        unique index enforces this under concurrency.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/ClientId'
+      responses:
+        '201':
+          description: Pause period opened.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PausePeriod'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /clients/{clientId}/reminder-pauses/{pauseId}/resume:
+    post:
+      operationId: resumeClientReminderPause
+      summary: Resume client reminders
+      tags:
+      - V1.1 - Reminder Controls
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/ClientId'
+      - $ref: '#/components/parameters/PauseId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PausePeriod'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /reminder-templates:
+    get:
+      operationId: listReminderTemplates
+      summary: List reminder templates
+      tags:
+      - V1.1 - Reminder Controls
+      security:
+      - ownerSession: []
+      responses:
+        '200':
+          description: Four editable templates, one for each reminder stage.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReminderTemplate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /reminder-templates/{stage}:
+    patch:
+      operationId: updateReminderTemplate
+      summary: Update reminder template
+      tags:
+      - V1.1 - Reminder Controls
+      description: 'Supported variables: client name, invoice number, remaining amount due, due date, and days late.'
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/Stage'
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReminderTemplateUpdate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ReminderTemplate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /retainers:
+    get:
+      operationId: listRetainers
+      summary: List retainers
+      tags:
+      - V1.1 - Retainers
+      security:
+      - ownerSession: []
+      parameters:
+      - name: active
+        in: query
+        required: false
+        description: Filter active retainers.
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Retainers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Retainer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      operationId: createRetainer
+      summary: Create monthly retainer
+      tags:
+      - V1.1 - Retainers
+      description: V1.1 endpoint. Monthly only. Billing days 29, 30, and 31 fall on the last calendar day in shorter
+        months. VAT setting is stored on the retainer as an ERD design assumption and copied to generated invoices.
+        Creating a retainer for an archived client is rejected with 409.
+      security:
+      - ownerSession: []
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetainerCreate'
+      responses:
+        '201':
+          description: Retainer created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Retainer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /retainers/{retainerId}:
+    get:
+      operationId: getRetainer
+      summary: Get retainer
+      tags:
+      - V1.1 - Retainers
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/RetainerId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Retainer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    patch:
+      operationId: updateRetainer
+      summary: Update retainer
+      tags:
+      - V1.1 - Retainers
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/RetainerId'
+      requestBody:
+        required: true
+        description: Request payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetainerUpdate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Retainer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /retainers/{retainerId}/pause:
+    post:
+      operationId: pauseRetainer
+      summary: Pause retainer
+      tags:
+      - V1.1 - Retainers
+      description: At most one open pause per retainer; paused billing periods are excluded from catch-up.
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/RetainerId'
+      responses:
+        '201':
+          description: Retainer paused.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RetainerPause'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /retainers/{retainerId}/resume:
+    post:
+      operationId: resumeRetainer
+      summary: Resume retainer
+      tags:
+      - V1.1 - Retainers
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/RetainerId'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RetainerPause'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /retainers/{retainerId}/billings:
+    get:
+      operationId: listRetainerBillings
+      summary: List billing records for retainer
+      tags:
+      - V1.1 - Retainers
+      security:
+      - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/RetainerId'
+      responses:
+        '200':
+          description: Retainer billing records, including skipped and failed periods.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RetainerBilling'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+components:
+  securitySchemes:
+    ownerSession:
+      type: apiKey
+      in: cookie
+      name: haddad_session
+      description: HttpOnly, Secure, SameSite=Lax session cookie. The raw token is stored only in the browser cookie;
+        the database stores its hash. Sessions expire after 30 minutes of inactivity.
+  schemas:
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field:
+                    type: string
+                  issue:
+                    type: string
+                required:
+                - issue
+    Pagination:
+      type: object
+      required:
+      - page
+      - pageSize
+      - total
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+    Owner:
+      type: object
+      required:
+      - id
+      - email
+      - isActive
+      properties:
+        id:
+          type: integer
+          const: 1
+        email:
+          type: string
+          format: email
+        isActive:
+          type: boolean
+        lastLoginAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    LoginRequest:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          writeOnly: true
+      additionalProperties: false
+    PasswordResetRequest:
+      type: object
+      required:
+      - email
+      properties:
+        email:
+          type: string
+          format: email
+      additionalProperties: false
+    PasswordResetComplete:
+      type: object
+      required:
+      - token
+      - newPassword
+      properties:
+        token:
+          type: string
+          minLength: 32
+          writeOnly: true
+        newPassword:
+          type: string
+          minLength: 1
+          writeOnly: true
+      additionalProperties: false
+    AuthSession:
+      type: object
+      required:
+      - owner
+      - sessionExpiresAt
+      properties:
+        owner:
+          $ref: '#/components/schemas/Owner'
+        sessionExpiresAt:
+          type: string
+          format: date-time
+    StudioSettings:
+      type: object
+      required:
+      - studioName
+      - timezone
+      properties:
+        studioName:
+          type: string
+          maxLength: 200
+        studioAddress:
+          type:
+          - string
+          - 'null'
+        studioPhone:
+          type:
+          - string
+          - 'null'
+          maxLength: 50
+        studioEmail:
+          type:
+          - string
+          - 'null'
+          format: email
+        vatNumber:
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        logo:
+          oneOf:
+          - $ref: '#/components/schemas/LogoMetadata'
+          - type: 'null'
+        paymentInstructions:
+          type:
+          - string
+          - 'null'
+        senderName:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+        senderEmail:
+          type:
+          - string
+          - 'null'
+          format: email
+        replyToEmail:
+          type:
+          - string
+          - 'null'
+          format: email
+        timezone:
+          type: string
+          const: Asia/Beirut
+        updatedAt:
+          type: string
+          format: date-time
+    StudioSettingsUpdate:
+      type: object
+      properties:
+        studioName:
+          type: string
+          maxLength: 200
+        studioAddress:
+          type:
+          - string
+          - 'null'
+        studioPhone:
+          type:
+          - string
+          - 'null'
+          maxLength: 50
+        studioEmail:
+          type:
+          - string
+          - 'null'
+          format: email
+        vatNumber:
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        paymentInstructions:
+          type:
+          - string
+          - 'null'
+        senderName:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+        senderEmail:
+          type:
+          - string
+          - 'null'
+          format: email
+        replyToEmail:
+          type:
+          - string
+          - 'null'
+          format: email
+      additionalProperties: false
+      minProperties: 1
+    LogoMetadata:
+      type: object
+      required:
+      - contentType
+      - sizeBytes
+      properties:
+        contentType:
+          type: string
+          enum:
+          - image/png
+          - image/jpeg
+        sizeBytes:
+          type: integer
+          maximum: 2097152
+        uploadedAt:
+          type: string
+          format: date-time
+    Client:
+      type: object
+      required:
+      - id
+      - contactName
+      - email
+      - defaultPaymentTermsDays
+      - isArchived
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        contactName:
+          type: string
+          maxLength: 200
+        companyName:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+        email:
+          type: string
+          format: email
+        phone:
+          type:
+          - string
+          - 'null'
+          maxLength: 50
+        billingAddress:
+          type:
+          - string
+          - 'null'
+        defaultPaymentTermsDays:
+          type: integer
+          minimum: 0
+        isArchived:
+          type: boolean
+        archivedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ClientCreate:
+      type: object
+      required:
+      - contactName
+      - email
+      properties:
+        contactName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        companyName:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+        email:
+          type: string
+          format: email
+        phone:
+          type:
+          - string
+          - 'null'
+          maxLength: 50
+        billingAddress:
+          type:
+          - string
+          - 'null'
+        defaultPaymentTermsDays:
+          type: integer
+          minimum: 0
+          default: 0
+      additionalProperties: false
+    ClientUpdate:
+      type: object
+      properties:
+        contactName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        companyName:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+        email:
+          type: string
+          format: email
+        phone:
+          type:
+          - string
+          - 'null'
+          maxLength: 50
+        billingAddress:
+          type:
+          - string
+          - 'null'
+        defaultPaymentTermsDays:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+      minProperties: 1
+    InvoiceLineItemInput:
+      type: object
+      required:
+      - description
+      - quantity
+      - unitPrice
+      properties:
+        description:
+          type: string
+          minLength: 1
+        quantity:
+          type: string
+          pattern: ^[0-9]+(\.[0-9]{1,6})?$
+          example: '1.000000'
+          description: Positive decimal quantity, up to six fractional digits.
+        unitPrice:
+          $ref: '#/components/schemas/Money'
+      additionalProperties: false
+    InvoiceLineItem:
+      allOf:
+      - $ref: '#/components/schemas/InvoiceLineItemInput'
+      - type: object
+        required:
+        - id
+        - lineNumber
+        - lineTotal
+        - createdAt
+        properties:
+          id:
+            type: string
+            format: uuid
+          lineNumber:
+            type: integer
+            minimum: 1
+          lineTotal:
+            $ref: '#/components/schemas/Money'
+          createdAt:
+            type: string
+            format: date-time
+    Money:
+      type: string
+      pattern: ^[0-9]{1,12}\.[0-9]{2}$
+      example: '125.00'
+      description: USD amount represented as a decimal string to avoid floating-point rounding.
+    Invoice:
+      type: object
+      required:
+      - id
+      - clientId
+      - lifecycle
+      - paymentState
+      - isOverdue
+      - issueDate
+      - dueDate
+      - currencyCode
+      - vatEnabled
+      - vatRate
+      - subtotal
+      - vatAmount
+      - total
+      - netPaid
+      - remainingBalance
+      - lineItems
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        clientId:
+          type: string
+          format: uuid
+        invoiceNumber:
+          type:
+          - string
+          - 'null'
+          pattern: ^INV-[0-9]{4}-[0-9]{4}$
+        lifecycle:
+          type: string
+          enum:
+          - draft
+          - sent
+          - void
+        paymentState:
+          type: string
+          enum:
+          - unpaid
+          - partially_paid
+          - paid
+          description: Calculated from total and net recorded payments.
+        isOverdue:
+          type: boolean
+          description: 'Calculated in Asia/Beirut: lifecycle sent, not fully paid, and Beirut current date is after
+            dueDate.'
+        issueDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        currencyCode:
+          type: string
+          const: USD
+        vatEnabled:
+          type: boolean
+        vatRate:
+          type: number
+          const: 0.11
+        subtotal:
+          $ref: '#/components/schemas/Money'
+        vatAmount:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+        netPaid:
+          $ref: '#/components/schemas/Money'
+        remainingBalance:
+          $ref: '#/components/schemas/Money'
+        notes:
+          type:
+          - string
+          - 'null'
+        lineItems:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/InvoiceLineItem'
+        sentAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        sentToEmail:
+          type:
+          - string
+          - 'null'
+          format: email
+        pdfAvailable:
+          type: boolean
+        voidedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        snapshot:
+          oneOf:
+          - $ref: '#/components/schemas/InvoiceSnapshot'
+          - type: 'null'
+          description: Immutable studio/client data captured when the invoice is issued; null for drafts.
+    InvoiceCreate:
+      type: object
+      required:
+      - clientId
+      - issueDate
+      - lineItems
+      properties:
+        clientId:
+          type: string
+          format: uuid
+        issueDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+          description: Optional; defaults to issueDate plus client calendar-day payment terms.
+        vatEnabled:
+          type: boolean
+          default: false
+        notes:
+          type:
+          - string
+          - 'null'
+        lineItems:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/InvoiceLineItemInput'
+      additionalProperties: false
+    InvoiceUpdate:
+      type: object
+      properties:
+        clientId:
+          type: string
+          format: uuid
+        issueDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        vatEnabled:
+          type: boolean
+        notes:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+      minProperties: 1
+    InvoiceSendResult:
+      type: object
+      required:
+      - invoice
+      - emailAttempt
+      properties:
+        invoice:
+          $ref: '#/components/schemas/Invoice'
+        emailAttempt:
+          $ref: '#/components/schemas/EmailAttempt'
+        message:
+          type: string
+    VoidInvoiceRequest:
+      type: object
+      properties:
+        reason:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+      additionalProperties: false
+    Payment:
+      type: object
+      required:
+      - id
+      - invoiceId
+      - amount
+      - paymentDate
+      - method
+      - isReversed
+      - recordedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoiceId:
+          type: string
+          format: uuid
+        amount:
+          $ref: '#/components/schemas/Money'
+        paymentDate:
+          type: string
+          format: date
+        method:
+          type: string
+          enum:
+          - bank_transfer
+          - cash
+          - other
+        note:
+          type:
+          - string
+          - 'null'
+        isReversed:
+          type: boolean
+        recordedAt:
+          type: string
+          format: date-time
+        reversal:
+          oneOf:
+          - $ref: '#/components/schemas/PaymentReversal'
+          - type: 'null'
+    PaymentCreate:
+      type: object
+      required:
+      - amount
+      - paymentDate
+      - method
+      properties:
+        amount:
+          $ref: '#/components/schemas/Money'
+        paymentDate:
+          type: string
+          format: date
+        method:
+          type: string
+          enum:
+          - bank_transfer
+          - cash
+          - other
+        note:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    PaymentReversal:
+      type: object
+      required:
+      - id
+      - paymentId
+      - reversedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        reversedAt:
+          type: string
+          format: date-time
+        reason:
+          type:
+          - string
+          - 'null'
+    PaymentReverseRequest:
+      type: object
+      properties:
+        reason:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+      additionalProperties: false
+    ReminderDelivery:
+      type: object
+      required:
+      - id
+      - invoiceId
+      - stage
+      - scheduledFor
+      - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoiceId:
+          type: string
+          format: uuid
+        stage:
+          type: string
+          enum:
+          - before_due_3_days
+          - due_date
+          - after_due_7_days
+          - after_due_14_days
+        scheduledFor:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - pending
+          - processing
+          - sent
+          - skipped
+          - cancelled
+          - failed
+        sentAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        skipReason:
+          type:
+          - string
+          - 'null'
+    EmailAttempt:
+      type: object
+      required:
+      - id
+      - invoiceId
+      - purpose
+      - recipientEmail
+      - status
+      - attemptedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoiceId:
+          type: string
+          format: uuid
+        reminderDeliveryId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - invoice_initial
+          - invoice_resend
+          - reminder
+        recipientEmail:
+          type: string
+          format: email
+        subject:
+          type: string
+        status:
+          type: string
+          enum:
+          - queued
+          - accepted
+          - failed
+        attemptedAt:
+          type: string
+          format: date-time
+        acceptedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        providerMessageId:
+          type:
+          - string
+          - 'null'
+        failureCode:
+          type:
+          - string
+          - 'null'
+        failureMessage:
+          type:
+          - string
+          - 'null'
+    ResendInvoiceRequest:
+      type: object
+      properties:
+        recipientEmail:
+          type: string
+          format: email
+          description: Optional override; defaults to the original client email.
+      additionalProperties: false
+    PdfAccessLink:
+      type: object
+      required:
+      - url
+      - expiresAt
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Bearer URL containing a single-use token; opens without an owner session.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Expires 10 minutes after creation; token may be redeemed once only.
+    OperationalAlert:
+      type: object
+      required:
+      - id
+      - status
+      - message
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        emailAttemptId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        jobRunId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        status:
+          type: string
+          enum:
+          - open
+          - dismissed
+          - resolved
+        message:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        dismissedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        resolvedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    InvoiceEvent:
+      type: object
+      required:
+      - id
+      - invoiceId
+      - eventType
+      - occurredAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoiceId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          enum:
+          - invoice_created
+          - invoice_sent
+          - email_attempt_failed
+          - invoice_resent
+          - reminder_skipped
+          - reminder_sent
+          - payment_recorded
+          - payment_reversed
+          - invoice_voided
+        paymentId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        emailAttemptId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        details:
+          type:
+          - object
+          - 'null'
+          additionalProperties: true
+    ReminderSettings:
+      type: object
+      required:
+      - clientId
+      - isPaused
+      properties:
+        clientId:
+          type: string
+          format: uuid
+        isPaused:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
+    ReminderSettingsUpdate:
+      type: object
+      required:
+      - isPaused
+      properties:
+        isPaused:
+          type: boolean
+      additionalProperties: false
+    PausePeriod:
+      type: object
+      required:
+      - id
+      - pausedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        pausedAt:
+          type: string
+          format: date-time
+        resumedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    ReminderTemplate:
+      type: object
+      required:
+      - stage
+      - subjectTemplate
+      - bodyTemplate
+      - updatedAt
+      properties:
+        stage:
+          type: string
+          enum:
+          - before_due_3_days
+          - due_date
+          - after_due_7_days
+          - after_due_14_days
+        subjectTemplate:
+          type: string
+          maxLength: 500
+        bodyTemplate:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+    ReminderTemplateUpdate:
+      type: object
+      required:
+      - subjectTemplate
+      - bodyTemplate
+      properties:
+        subjectTemplate:
+          type: string
+          maxLength: 500
+        bodyTemplate:
+          type: string
+      additionalProperties: false
+    RetainerLineItemInput:
+      type: object
+      required:
+      - description
+      - quantity
+      - unitPrice
+      properties:
+        description:
+          type: string
+          minLength: 1
+        quantity:
+          type: string
+          pattern: ^[0-9]+(\.[0-9]{1,6})?$
+        unitPrice:
+          $ref: '#/components/schemas/Money'
+      additionalProperties: false
+    Retainer:
+      type: object
+      required:
+      - id
+      - clientId
+      - billingDay
+      - startDate
+      - vatEnabled
+      - isActive
+      - lineItems
+      properties:
+        id:
+          type: string
+          format: uuid
+        clientId:
+          type: string
+          format: uuid
+        billingDay:
+          type: integer
+          minimum: 1
+          maximum: 31
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type:
+          - string
+          - 'null'
+          format: date
+        vatEnabled:
+          type: boolean
+        vatRate:
+          type: number
+          const: 0.11
+        isActive:
+          type: boolean
+        lineItems:
+          type: array
+          items:
+            $ref: '#/components/schemas/RetainerLineItem'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    RetainerLineItem:
+      allOf:
+      - $ref: '#/components/schemas/RetainerLineItemInput'
+      - type: object
+        required:
+        - id
+        - lineNumber
+        properties:
+          id:
+            type: string
+            format: uuid
+          lineNumber:
+            type: integer
+            minimum: 1
+    RetainerCreate:
+      type: object
+      required:
+      - clientId
+      - billingDay
+      - startDate
+      - lineItems
+      properties:
+        clientId:
+          type: string
+          format: uuid
+        billingDay:
+          type: integer
+          minimum: 1
+          maximum: 31
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type:
+          - string
+          - 'null'
+          format: date
+        vatEnabled:
+          type: boolean
+          default: false
+        lineItems:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/RetainerLineItemInput'
+      additionalProperties: false
+    RetainerUpdate:
+      type: object
+      properties:
+        billingDay:
+          type: integer
+          minimum: 1
+          maximum: 31
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type:
+          - string
+          - 'null'
+          format: date
+        vatEnabled:
+          type: boolean
+        isActive:
+          type: boolean
+        lineItems:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/RetainerLineItemInput'
+      additionalProperties: false
+      minProperties: 1
+    RetainerBilling:
+      type: object
+      required:
+      - id
+      - retainerId
+      - billingMonth
+      - scheduledFor
+      - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        retainerId:
+          type: string
+          format: uuid
+        billingMonth:
+          type: string
+          format: date
+          description: First calendar day of billing month.
+        scheduledFor:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - pending
+          - invoice_created
+          - sent
+          - skipped
+          - failed
+        processedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        invoiceId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        skipReason:
+          type:
+          - string
+          - 'null'
+    DashboardSummary:
+      type: object
+      required:
+      - totalOutstanding
+      - totalOverdue
+      - collectedThisMonth
+      - currencyCode
+      properties:
+        totalOutstanding:
+          $ref: '#/components/schemas/Money'
+        totalOverdue:
+          $ref: '#/components/schemas/Money'
+        collectedThisMonth:
+          $ref: '#/components/schemas/Money'
+        currencyCode:
+          type: string
+          const: USD
+        asOf:
+          type: string
+          format: date-time
+    UpcomingRetainer:
+      type: object
+      required:
+      - retainerId
+      - clientId
+      - clientName
+      - scheduledFor
+      properties:
+        retainerId:
+          type: string
+          format: uuid
+        clientId:
+          type: string
+          format: uuid
+        clientName:
+          type: string
+        scheduledFor:
+          type: string
+          format: date-time
+        billingMonth:
+          type: string
+          format: date
+    LogoUpload:
+      type: object
+      required:
+      - file
+      properties:
+        file:
+          type: string
+          format: binary
+    RetainerPause:
+      type: object
+      required:
+      - id
+      - pausedFrom
+      properties:
+        id:
+          type: string
+          format: uuid
+        pausedFrom:
+          type: string
+          format: date
+        resumedOn:
+          type:
+          - string
+          - 'null'
+          format: date
+        createdAt:
+          type: string
+          format: date-time
+    InvoiceSnapshot:
+      type: object
+      required:
+      - studioName
+      - clientContactName
+      - clientEmail
+      - snapshotCreatedAt
+      properties:
+        studioName:
+          type: string
+        studioAddress:
+          type:
+          - string
+          - 'null'
+        studioPhone:
+          type:
+          - string
+          - 'null'
+        studioEmail:
+          type:
+          - string
+          - 'null'
+          format: email
+        studioVatNumber:
+          type:
+          - string
+          - 'null'
+        logoAvailable:
+          type: boolean
+        paymentInstructions:
+          type:
+          - string
+          - 'null'
+        clientContactName:
+          type: string
+        clientCompanyName:
+          type:
+          - string
+          - 'null'
+        clientEmail:
+          type: string
+          format: email
+        clientPhone:
+          type:
+          - string
+          - 'null'
+        clientBillingAddress:
+          type:
+          - string
+          - 'null'
+        snapshotCreatedAt:
+          type: string
+          format: date-time
+    PaymentReverseResult:
+      type: object
+      required:
+      - reversal
+      - invoiceBalance
+      properties:
+        reversal:
+          $ref: '#/components/schemas/PaymentReversal'
+        invoiceBalance:
+          type: object
+          required:
+          - total
+          - netPaid
+          - remainingBalance
+          - paymentState
+          properties:
+            total:
+              $ref: '#/components/schemas/Money'
+            netPaid:
+              $ref: '#/components/schemas/Money'
+            remainingBalance:
+              $ref: '#/components/schemas/Money'
+            paymentState:
+              type: string
+              enum:
+              - unpaid
+              - partially_paid
+              - paid
+    InvoiceLineItemPatch:
+      type: object
+      properties:
+        description:
+          type: string
+          minLength: 1
+        quantity:
+          type: string
+          pattern: ^[0-9]+(\.[0-9]{1,6})?$
+          example: '1.000000'
+          description: Positive decimal quantity, up to six fractional digits.
+        unitPrice:
+          $ref: '#/components/schemas/Money'
+      additionalProperties: false
+      minProperties: 1
+  responses:
+    BadRequest:
+      description: Malformed JSON/request syntax or invalid path/query parameter syntax or encoding.
+      content: &id001
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Invalid login credentials (with a generic message), missing/expired/invalid owner session on
+        protected routes, or an invalid/unknown PDF access token.
+      content: *id001
+    NotFound:
+      description: The requested resource does not exist or is not available to this request.
+      content: *id001
+    Conflict:
+      description: The request conflicts with the current resource state or a uniqueness/concurrency invariant.
+      content: *id001
+    Validation:
+      description: The request is syntactically valid, but a field or business rule is invalid.
+      content: *id001
+    ServerError:
+      description: Unexpected internal or dependent-service failure. A committed operation is not rolled back merely
+        because a later email delivery failed.
+      content: *id001
+    TooManyRequests:
+      description: The request was rate-limited. Retry after the number of seconds indicated by Retry-After.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema:
+            type: integer
+            minimum: 1
+      content: *id001
+    PayloadTooLarge:
+      description: The uploaded file exceeds the 2 MB limit.
+      content: *id001
+    UnsupportedMediaType:
+      description: The uploaded logo is not PNG or JPEG.
+      content: *id001
+    Gone:
+      description: The single-use PDF access token has expired or has already been redeemed.
+      content: *id001
+  parameters:
+    ClientId:
+      name: clientId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    InvoiceId:
+      name: invoiceId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LineItemId:
+      name: lineItemId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AlertId:
+      name: alertId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RetainerId:
+      name: retainerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PauseId:
+      name: pauseId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Stage:
+      name: stage
+      in: path
+      required: true
+      schema:
+        type: string
+        enum:
+        - before_due_3_days
+        - due_date
+        - after_due_7_days
+        - after_due_14_days
+security:
+- ownerSession: []
