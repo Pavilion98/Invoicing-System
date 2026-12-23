@@ -3,8 +3,9 @@
 // Source: approved ERD Revision 01 DBML, plus the approved API's single-use PDF token resource.
 //
 // Important implementation notes:
-// - Keep this file at prisma/schema.prisma.
-// - DATABASE_URL is configured in the root prisma.config.ts (Prisma 7 convention).
+// - Keep this file at src/prisma/schema.prisma.
+// - DATABASE_URL and the schema/migrations/seed paths are configured in the root prisma.config.ts (Prisma 7 convention).
+// - generator output is relative to this file: ../../generated/prisma lands at the repo-root generated/prisma folder.
 // - PostgreSQL CHECK constraints, PL/pgSQL functions and triggers are added to the
 //   first migration SQL using Haddad_Studio_Migration_Hardening_Prisma7.sql.
 // - PostgreSQL partial unique indexes for open pause periods are declared here using
@@ -16,7 +17,7 @@
 
 generator client {
   provider        = "prisma-client"
-  output          = "../generated/prisma"
+  output          = "../../generated/prisma"
   previewFeatures = ["partialIndexes"]
 }
 
@@ -216,20 +217,19 @@ model Client {
   id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   contactName             String    @map("contact_name") @db.VarChar(200)
   companyName             String?   @map("company_name") @db.VarChar(200)
-  email                   String    @db.VarChar(254)
+  email                   String    @unique @db.VarChar(254)
   phone                   String?   @db.VarChar(50)
   billingAddress          String?   @map("billing_address")
   defaultPaymentTermsDays Int       @default(0) @map("default_payment_terms_days")
   archivedAt              DateTime? @map("archived_at") @db.Timestamptz(6)
   createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt               DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   invoices             Invoice[]
   reminderSettings     ClientReminderSetting?
   reminderPausePeriods ClientReminderPausePeriod[]
   retainers            Retainer[]
 
-  @@index([email])
   @@index([archivedAt])
   @@map("clients")
 }

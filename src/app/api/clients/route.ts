@@ -1,6 +1,6 @@
+import { handleError, validationError, zodError } from "@/lib/http";
 import { ClientService } from "@/services/client-service";
 import { createClientSchema } from "@/types/client";
-import { AppError } from "@/types/errors";
 import { NextRequest, NextResponse } from "next/server";
 
 // GET/POST /api/clients router (controller) ==> handles request/response validation and formatting
@@ -12,8 +12,7 @@ export async function GET() {
     const clients = await ClientService.listClients();
     return NextResponse.json({ clients });
   } catch (error) {
-    console.error(error);
-    return NextResponse.json({ error: "Failed to list clients" }, { status: 500 });
+    return handleError(error, "Failed to list clients");
   }
 }
 
@@ -23,32 +22,19 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    return validationError([{ path: "body", message: "Invalid JSON body" }]);
   }
 
   const parsedData = createClientSchema.safeParse(body);
 
   if (!parsedData.success) {
-    return NextResponse.json(
-      {
-        error: parsedData.error.issues.map((issue) => ({
-          path: issue.path.join("."),
-          message: issue.message,
-        })),
-      },
-      { status: 400 },
-    );
+    return zodError(parsedData.error.issues);
   }
 
   try {
     const client = await ClientService.createClient(parsedData.data);
     return NextResponse.json({ client }, { status: 201 });
   } catch (error) {
-    if (error instanceof AppError) {
-      return NextResponse.json({ error: error.message }, { status: error.statusCode });
-    }
-
-    console.error(error);
-    return NextResponse.json({ error: "Failed to create client" }, { status: 500 });
+    return handleError(error, "Failed to create client");
   }
 }
