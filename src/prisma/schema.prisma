@@ -112,6 +112,13 @@ enum OperationalAlertStatus {
   @@map("operational_alert_status")
 }
 
+enum IdempotencyRecordStatus {
+  processing
+  completed
+
+  @@map("idempotency_record_status")
+}
+
 enum RetainerBillingStatus {
   pending
   invoiceCreated @map("invoice_created")
@@ -622,4 +629,25 @@ model RetainerBilling {
   @@unique([retainerId, billingMonth])
   @@index([status, scheduledFor])
   @@map("retainer_billings")
+}
+
+// -----------------------------------------------------------------------------
+// Shared request idempotency (PR1 foundation)
+// -----------------------------------------------------------------------------
+
+model IdempotencyRecord {
+  id             String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  keyHash        String                   @map("key_hash") @db.VarChar(64)
+  httpMethod     String                   @map("http_method") @db.VarChar(10)
+  requestPath    String                   @map("request_path") @db.VarChar(500)
+  requestHash    String                   @map("request_hash") @db.VarChar(64)
+  status         IdempotencyRecordStatus
+  responseStatus Int?                     @map("response_status")
+  responseBody   Json?                    @map("response_body")
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt      DateTime?                @map("expires_at") @db.Timestamptz(6)
+
+  @@unique([keyHash, httpMethod, requestPath])
+  @@index([expiresAt])
+  @@map("idempotency_records")
 }
