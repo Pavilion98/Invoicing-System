@@ -1,9 +1,16 @@
+import { requireOwnerSession } from "@/lib/auth/guard";
 import {
   handleError,
   jsonData,
+  jsonList,
   parseJsonBody,
   zodUnprocessable,
 } from "@/lib/http";
+import {
+  paginationMeta,
+  parseOptionalBoolean,
+  parsePageParams,
+} from "@/lib/http/query";
 import {
   createRequestId,
   getRequestPathname,
@@ -24,8 +31,21 @@ export async function GET(request: NextRequest) {
   const pathname = getRequestPathname(request);
 
   try {
-    const clients = await ClientService.listClients();
-    const response = jsonData(clients.map(serializeClient));
+    await requireOwnerSession(request);
+    const url = new URL(request.url);
+    const { page, pageSize } = parsePageParams(url);
+    const includeArchived = parseOptionalBoolean(url, "includeArchived", false);
+    const search = url.searchParams.get("search") ?? undefined;
+    const result = await ClientService.listClients({
+      page,
+      pageSize,
+      search,
+      includeArchived,
+    });
+    const response = jsonList(
+      result.clients.map(serializeClient),
+      paginationMeta(page, pageSize, result.total),
+    );
     logRouteResult({
       requestId,
       operationId: "listClients",
@@ -53,6 +73,7 @@ export async function POST(request: NextRequest) {
   const rawKey = request.headers.get("Idempotency-Key");
 
   try {
+    await requireOwnerSession(request);
     if (!isValidIdempotencyKey(rawKey)) {
       throw new BadRequestError(
         "Missing or malformed Idempotency-Key",

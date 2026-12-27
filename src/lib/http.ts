@@ -1,5 +1,10 @@
 import { Prisma } from "../../generated/prisma/client";
-import { AppError, BadRequestError, UnprocessableError } from "@/types/errors";
+import {
+  AppError,
+  BadRequestError,
+  TooManyRequestsError,
+  UnprocessableError,
+} from "@/types/errors";
 import { logger } from "@/lib/logger";
 import { NextResponse } from "next/server";
 import type { ZodIssue } from "zod";
@@ -37,6 +42,35 @@ export function ok<T>(data: T) {
 
 export function created<T>(data: T) {
   return jsonData(data, 201);
+}
+
+export function accepted<T>(data: T) {
+  return jsonData(data, 202);
+}
+
+export function noContent() {
+  return new NextResponse(null, { status: 204 });
+}
+
+export function jsonList<T>(
+  data: T[],
+  pagination: { page: number; pageSize: number; total: number },
+  extra: Record<string, unknown> = {},
+) {
+  return NextResponse.json({ data, pagination, ...extra });
+}
+
+export function unauthorized(
+  message = "Authentication required",
+  code = "UNAUTHORIZED",
+) {
+  return jsonError(401, code, message);
+}
+
+export function tooManyRequests(retryAfterSeconds: number) {
+  const response = jsonError(429, "RATE_LIMITED", "Too many requests");
+  response.headers.set("Retry-After", String(Math.max(1, retryAfterSeconds)));
+  return response;
 }
 
 export function badRequest(
@@ -89,6 +123,10 @@ export async function parseJsonBody(request: Request): Promise<unknown> {
 }
 
 export function handleError(error: unknown, fallbackMessage: string) {
+  if (error instanceof TooManyRequestsError) {
+    return tooManyRequests(error.retryAfterSeconds);
+  }
+
   if (error instanceof AppError) {
     return jsonError(error.statusCode, error.code, error.message, error.details);
   }

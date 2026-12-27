@@ -17,10 +17,51 @@ function mapClientWriteError(error: unknown): never {
 }
 
 export class ClientRepository {
-  static findMany(db: DbClient = prisma) {
+  static findMany(
+    filters: {
+      search?: string;
+      includeArchived?: boolean;
+      skip?: number;
+      take?: number;
+    } = {},
+    db: DbClient = prisma,
+  ) {
+    const where: Prisma.ClientWhereInput = {};
+    if (!filters.includeArchived) {
+      where.archivedAt = null;
+    }
+    if (filters.search) {
+      where.OR = [
+        { contactName: { contains: filters.search, mode: "insensitive" } },
+        { companyName: { contains: filters.search, mode: "insensitive" } },
+        { email: { contains: filters.search, mode: "insensitive" } },
+      ];
+    }
+
     return db.client.findMany({
+      where,
       orderBy: { createdAt: "desc" },
+      skip: filters.skip,
+      take: filters.take,
     });
+  }
+
+  static count(
+    filters: { search?: string; includeArchived?: boolean } = {},
+    db: DbClient = prisma,
+  ) {
+    const where: Prisma.ClientWhereInput = {};
+    if (!filters.includeArchived) {
+      where.archivedAt = null;
+    }
+    if (filters.search) {
+      where.OR = [
+        { contactName: { contains: filters.search, mode: "insensitive" } },
+        { companyName: { contains: filters.search, mode: "insensitive" } },
+        { email: { contains: filters.search, mode: "insensitive" } },
+      ];
+    }
+    return db.client.count({ where });
   }
 
   static findById(id: string, db: DbClient = prisma) {
@@ -35,6 +76,13 @@ export class ClientRepository {
     } catch (error) {
       mapClientWriteError(error);
     }
+  }
+
+  static archive(id: string, db: DbClient = prisma) {
+    return db.client.update({
+      where: { id },
+      data: { archivedAt: new Date() },
+    });
   }
 
   static async update(

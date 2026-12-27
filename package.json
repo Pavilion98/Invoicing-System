@@ -15,7 +15,8 @@
     "db:migrate:create": "prisma migrate dev --create-only",
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "prisma db seed",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "jobs:reminders": "tsx src/jobs/run-reminders.ts"
   },
   "prisma": {
     "schema": "src/prisma/schema.prisma"
@@ -25,6 +26,7 @@
     "@prisma/client": "^7.10.1",
     "dotenv": "^18.0.10",
     "next": "16.4.6",
+    "nodemailer": "^11.4.1",
     "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -33,6 +35,7 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^26.6.6",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",

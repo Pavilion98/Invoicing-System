@@ -24,8 +24,33 @@ export function serializeClient(client: Client) {
 }
 
 export class ClientService {
-  static listClients() {
-    return ClientRepository.findMany();
+  static async listClients(input: {
+    page: number;
+    pageSize: number;
+    search?: string;
+    includeArchived: boolean;
+  }) {
+    const filters = {
+      search: input.search,
+      includeArchived: input.includeArchived,
+    };
+    const [clients, total] = await Promise.all([
+      ClientRepository.findMany({
+        ...filters,
+        skip: (input.page - 1) * input.pageSize,
+        take: input.pageSize,
+      }),
+      ClientRepository.count(filters),
+    ]);
+    return { clients, total };
+  }
+
+  static async archiveClient(id: string) {
+    const client = await this.getClient(id);
+    if (client.archivedAt) {
+      return client;
+    }
+    return ClientRepository.archive(id);
   }
 
   static async getClient(id: string) {

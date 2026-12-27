@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { GET as listClients, POST as createClient } from "@/app/api/v1/clients/route";
 import {
@@ -8,8 +8,14 @@ import {
 } from "@/app/api/v1/clients/[id]/route";
 import { prisma } from "@/lib/db";
 import { hashIdempotencyKey } from "@/lib/idempotency/canonical";
+import { createOwnerSessionCookie } from "@/test/owner-session";
 
 const createdEmails: string[] = [];
+let sessionCookie = "";
+
+beforeAll(async () => {
+  sessionCookie = await createOwnerSessionCookie();
+});
 
 function uniqueEmail(label: string) {
   const email = `pr1-${label}-${crypto.randomUUID()}@example.com`;
@@ -25,6 +31,7 @@ function jsonRequest(
     method: init.method,
     headers: {
       "content-type": "application/json",
+      cookie: sessionCookie,
       ...init.headers,
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -43,17 +50,19 @@ afterEach(async () => {
 });
 
 describe("Clients /api/v1 routes", () => {
-  it("lists clients as { data } without pagination (PR3 gap)", async () => {
+  it("lists clients with pagination and hides archived clients by default", async () => {
     const response = await listClients(
-      new NextRequest(
-        "http://localhost/api/v1/clients?search=acme&includeArchived=true&page=2",
-      ),
+      new NextRequest("http://localhost/api/v1/clients?page=1&pageSize=25", {
+        headers: { cookie: sessionCookie },
+      }),
     );
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(Array.isArray(body.data)).toBe(true);
-    expect(body.pagination).toBeUndefined();
-    expect(body.clients).toBeUndefined();
+    expect(body.pagination).toMatchObject({ page: 1, pageSize: 25 });
+    expect(body.data.every((client: { isArchived: boolean }) => !client.isArchived)).toBe(
+      true,
+    );
   });
 
   it("returns 400 for malformed JSON", async () => {
@@ -63,6 +72,7 @@ describe("Clients /api/v1 routes", () => {
         headers: {
           "content-type": "application/json",
           "Idempotency-Key": "malformed-json-key-01",
+          cookie: sessionCookie,
         },
         body: "{",
       }),
@@ -104,7 +114,9 @@ describe("Clients /api/v1 routes", () => {
 
   it("returns 400 for a malformed UUID path", async () => {
     const response = await getClient(
-      new NextRequest("http://localhost/api/v1/clients/not-a-uuid"),
+      new NextRequest("http://localhost/api/v1/clients/not-a-uuid", {
+        headers: { cookie: sessionCookie },
+      }),
       { params: Promise.resolve({ id: "not-a-uuid" }) },
     );
     expect(response.status).toBe(400);
@@ -245,7 +257,9 @@ describe("Clients /api/v1 routes", () => {
     const id = createdBody.data.id as string;
 
     const fetched = await getClient(
-      new NextRequest(`http://localhost/api/v1/clients/${id}`),
+      new NextRequest(`http://localhost/api/v1/clients/${id}`, {
+        headers: { cookie: sessionCookie },
+      }),
       { params: Promise.resolve({ id }) },
     );
     expect(fetched.status).toBe(200);

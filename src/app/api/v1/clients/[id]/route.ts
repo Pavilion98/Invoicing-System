@@ -1,3 +1,4 @@
+import { requireOwnerSession } from "@/lib/auth/guard";
 import {
   handleError,
   jsonData,
@@ -22,6 +23,7 @@ export async function GET(
   const pathname = getRequestPathname(request);
 
   try {
+    await requireOwnerSession(request);
     const { id } = await params;
     const clientId = requireValidUuid(id, "id");
     const client = await ClientService.getClient(clientId);
@@ -55,6 +57,7 @@ export async function PATCH(
   const pathname = getRequestPathname(request);
 
   try {
+    await requireOwnerSession(request);
     const { id } = await params;
     const clientId = requireValidUuid(id, "id");
     const body = await parseJsonBody(request);
