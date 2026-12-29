@@ -1,0 +1,125 @@
+.prototype-root {
+  min-height: 100vh;
+  background: #f4f1ea;
+  color: #1c1917;
+  font-family: var(--font-geist-sans), Arial, sans-serif;
+}
+
+.prototype-root a {
+  color: #9a3412;
+}
+
+.prototype-shell {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  min-height: 100vh;
+}
+
+.prototype-nav {
+  background: #1c1917;
+  color: #fafaf9;
+  padding: 1.25rem;
+}
+
+.prototype-nav a {
+  color: #fed7aa;
+  display: block;
+  margin: 0.4rem 0;
+}
+
+.prototype-main {
+  padding: 1.25rem;
+}
+
+.prototype-card {
+  background: white;
+  border: 1px solid #e7e5e4;
+  border-radius: 12px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.prototype-banner {
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  margin-bottom: 1rem;
+}
+
+.prototype-banner.error { background: #fee2e2; }
+.prototype-banner.warn { background: #ffedd5; }
+.prototype-banner.ok { background: #dcfce7; }
+.prototype-banner.info { background: #e0f2fe; }
+
+.prototype-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.prototype-table th,
+.prototype-table td {
+  border-bottom: 1px solid #e7e5e4;
+  text-align: start;
+  padding: 0.5rem;
+}
+
+.prototype-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.prototype-btn {
+  border: 1px solid #1c1917;
+  background: #1c1917;
+  color: white;
+  border-radius: 8px;
+  padding: 0.45rem 0.8rem;
+  cursor: pointer;
+}
+
+.prototype-btn.secondary {
+  background: white;
+  color: #1c1917;
+}
+
+.prototype-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.prototype-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.prototype-field input,
+.prototype-field textarea,
+.prototype-field select {
+  border: 1px solid #d6d3d1;
+  border-radius: 8px;
+  padding: 0.45rem 0.6rem;
+}
+
+.prototype-dialog {
+  border: 1px solid #1c1917;
+  background: #fff7ed;
+  padding: 1rem;
+  border-radius: 12px;
+  margin-top: 1rem;
+}
+
+.prototype-skeleton {
+  height: 1rem;
+  background: linear-gradient(90deg, #e7e5e4, #f5f5f4, #e7e5e4);
+  border-radius: 6px;
+  margin: 0.4rem 0;
+}
+
+@media (max-width: 800px) {
+  .prototype-shell {
+    grid-template-columns: 1fr;
+  }
+}

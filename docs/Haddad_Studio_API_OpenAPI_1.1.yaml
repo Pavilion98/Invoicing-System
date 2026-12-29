@@ -7,12 +7,20 @@ info:
 
 
     HTTP error conventions: 400 is used when the request cannot be parsed or a path/query parameter has invalid
-    syntax or encoding (for example malformed JSON or malformed UUID). 422 is used when the request is syntactically
-    valid but its fields fail schema or business validation (for example an invalid email value, non-positive quantity,
-    or overpayment). 409 is used for a conflict with the current persisted state (for example an already-issued
-    invoice, an open pause already exists, or a payment has already been reversed). Protected routes return 401
-    when the owner session is absent or invalid. There is no 403 response in this single-owner API because there
-    are no roles or resource-level permission tiers.'
+    syntax or encoding (for example malformed JSON, malformed UUID, or a missing/malformed Idempotency-Key). 422
+    is used when the request is syntactically valid but its fields fail schema or business validation (for example
+    an invalid email value, non-positive quantity, or overpayment). 409 is used for a conflict with the current
+    persisted state (for example an already-issued invoice, an open pause already exists, a payment has already
+    been reversed, or an idempotency key conflict). Protected routes return 401 when the owner session is absent
+    or invalid. There is no 403 response in this single-owner API because there are no roles or resource-level
+    permission tiers.
+
+    Idempotency: POST /clients, POST /invoices, and POST /invoices/{invoiceId}/resend require the Idempotency-Key
+    header (opaque 16-64 characters; UUID recommended). A completed request with the same key, HTTP method,
+    concrete normalized path, and canonical payload is replayed from the stored response without repeating the
+    operation. Reusing a key with a different payload returns 409 IDEMPOTENCY_KEY_REUSED. A concurrent request
+    using a key that is still processing returns 409 IDEMPOTENCY_KEY_IN_PROGRESS after the defined brief lock
+    wait. Completed idempotency records are retained for 24 hours from completion.'
 servers:
 - url: /api/v1
   description: API base path; use the application host for the selected environment.
@@ -363,8 +371,15 @@ paths:
       summary: Create client
       tags:
       - Clients
+      description: Requires Idempotency-Key. A completed request with the same key, method, concrete path, and
+        canonical payload is replayed without creating a second client. Reusing the key with a different payload
+        returns 409 IDEMPOTENCY_KEY_REUSED. A concurrent in-progress request returns 409 IDEMPOTENCY_KEY_IN_PROGRESS
+        after the brief lock wait. Completed idempotency records are retained for 24 hours from completion.
+        Duplicate client email returns 422 EMAIL_ALREADY_IN_USE.
       security:
       - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         description: Request payload
@@ -388,6 +403,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/Validation'
         '500':
@@ -650,9 +667,15 @@ paths:
       - Invoices
       description: The API calculates line totals, subtotal, VAT, and total using the approved half-up rounding
         sequence. Currency is USD only. Creating an invoice for an archived client is rejected with 409 (`CLIENT_ARCHIVED`);
-        a client must be active when a new invoice draft is created.
+        a client must be active when a new invoice draft is created. Requires Idempotency-Key. A completed request
+        with the same key, method, concrete path, and canonical payload is replayed without creating a second
+        draft. Reusing the key with a different payload returns 409 IDEMPOTENCY_KEY_REUSED. A concurrent in-progress
+        request returns 409 IDEMPOTENCY_KEY_IN_PROGRESS after the brief lock wait. Completed idempotency records
+        are retained for 24 hours from completion.
       security:
       - ownerSession: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         description: Request payload
@@ -808,11 +831,17 @@ paths:
       - Invoices
       description: Only sent invoices can be resent. Defaults to the original recipient; optional recipientEmail
         allows a different address. The immutable stored PDF is reused; invoice details and original snapshot are
-        not changed.
+        not changed. Requires Idempotency-Key. A completed request with the same key, method, concrete path
+        (including the actual invoice UUID), and canonical payload is replayed without enqueueing or sending
+        another email. Reusing the key with a different payload returns 409 IDEMPOTENCY_KEY_REUSED. A concurrent
+        in-progress request returns 409 IDEMPOTENCY_KEY_IN_PROGRESS after the brief lock wait. Completed
+        idempotency records are retained for 24 hours from completion. Live delivery status is retrieved from
+        GET /invoices/{invoiceId}/email-attempts. A new key is required for an intentional second send.
       security:
       - ownerSession: []
       parameters:
       - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: false
         description: Request payload
@@ -2026,6 +2055,8 @@ components:
           properties:
             code:
               type: string
+              description: Stable machine-readable error code. Idempotency conflicts use IDEMPOTENCY_KEY_REUSED
+                and IDEMPOTENCY_KEY_IN_PROGRESS. Duplicate client email uses EMAIL_ALREADY_IN_USE.
             message:
               type: string
             details:
@@ -2814,6 +2845,13 @@ components:
           - string
           - 'null'
           format: uuid
+        invoiceId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Invoice associated with this alert when emailAttemptId is present. Derived from
+            EmailAttempt.invoiceId. Null for job-only alerts that have no email attempt.
         jobRunId:
           type:
           - string
@@ -3318,6 +3356,10 @@ components:
       content: *id001
     Conflict:
       description: The request conflicts with the current resource state or a uniqueness/concurrency invariant.
+        Idempotency conflicts use 409 with code IDEMPOTENCY_KEY_REUSED when the same key is reused with a different
+        payload, or IDEMPOTENCY_KEY_IN_PROGRESS when a concurrent request still holds the key after the brief
+        lock wait. Completed idempotency records are retained for 24 hours from completion; after expiry the
+        key may be reused.
       content: *id001
     Validation:
       description: The request is syntactically valid, but a field or business rule is invalid.
@@ -3345,6 +3387,22 @@ components:
       description: The single-use PDF access token has expired or has already been redeemed.
       content: *id001
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Opaque random value, 16-64 characters. UUID is recommended. Required on POST /clients,
+        POST /invoices, and POST /invoices/{invoiceId}/resend. Missing or malformed values return 400. A
+        completed request with the same key, HTTP method, concrete normalized path, and canonical payload
+        replays the stored response without repeating the operation. Reusing a key with a different payload
+        returns 409 IDEMPOTENCY_KEY_REUSED. A concurrent request using a key that is still processing returns
+        409 IDEMPOTENCY_KEY_IN_PROGRESS after the defined brief lock wait. Completed records are retained
+        for 24 hours from completion.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 64
+        pattern: '^[!-~]{16,64}$'
     ClientId:
       name: clientId
       in: path
